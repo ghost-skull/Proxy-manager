@@ -4,6 +4,8 @@ if (window.pdfjsLib) {
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
+const STORAGE_KEY = "school_proxy_manager_v1";
+
 // Application State
 let periods = [
   { num: 1, time: "09:00 - 09:45" },
@@ -53,7 +55,8 @@ const SUBJECT_ALIASES = {
 
 function normalizeSubjectName(raw) {
   if (!raw) return "Free";
-  const cleaned = raw.replace(/\(.*?\)/g, "").trim();
+  const cleaned = String(raw).replace(/\(.*?\)/g, "").trim();
+  if (!cleaned) return "Free";
   const key = cleaned.toLowerCase();
   if (SUBJECT_ALIASES[key]) return SUBJECT_ALIASES[key];
   return cleaned.replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1));
@@ -77,7 +80,78 @@ function initEmptyRoutine() {
     });
   });
 }
+
+// Save & Load State from localStorage
+function saveStateToStorage() {
+  try {
+    const payload = {
+      periods,
+      grades,
+      subjects,
+      masterRoutine,
+      teachers,
+      absentTeacherIds: Array.from(absentTeacherIds),
+      proxyAssignments
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (e) {
+    console.warn("Could not save to localStorage:", e);
+  }
+}
+
+function loadStateFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (data.periods) periods = data.periods;
+    if (data.grades) grades = data.grades;
+    if (data.subjects) subjects = data.subjects;
+    if (data.masterRoutine) masterRoutine = data.masterRoutine;
+    if (data.teachers) teachers = data.teachers;
+    if (data.absentTeacherIds) absentTeacherIds = new Set(data.absentTeacherIds);
+    if (data.proxyAssignments) proxyAssignments = data.proxyAssignments;
+    return true;
+  } catch (e) {
+    console.warn("Could not load from localStorage:", e);
+    return false;
+  }
+}
+
+function clearSavedData() {
+  if (!confirm("Reset all uploaded routines, custom subjects, teachers, and proxy assignments?")) return;
+  localStorage.removeItem(STORAGE_KEY);
+  periods = [
+    { num: 1, time: "09:00 - 09:45" },
+    { num: 2, time: "09:45 - 10:30" },
+    { num: 3, time: "10:45 - 11:30" },
+    { num: 4, time: "11:30 - 12:15" },
+    { num: 5, time: "12:55 - 01:40" },
+    { num: 6, time: "01:40 - 02:25" }
+  ];
+  grades = [...ALL_GRADES];
+  subjects = [
+    "Mathematics", "Science", "English", "Social Studies",
+    "Hindi", "Computer", "EVS", "General Knowledge"
+  ];
+  teachers = [];
+  absentTeacherIds.clear();
+  proxyAssignments = {};
+  initEmptyRoutine();
+  document.getElementById("pdfStatus").textContent = "All saved data cleared.";
+  document.getElementById("conflictAlert").style.display = "none";
+  renderAll();
+}
+
 initEmptyRoutine();
+if (loadStateFromStorage()) {
+  window.addEventListener("DOMContentLoaded", () => {
+    const statusEl = document.getElementById("pdfStatus");
+    if (statusEl) {
+      statusEl.innerHTML = `<span class="status-success">&#10003; Restored saved routine &amp; ${teachers.length} teacher(s) from browser storage.</span>`;
+    }
+  });
+}
 
 function renderFormOptions() {
   const subjSelect = document.getElementById("tSubject");
@@ -120,6 +194,7 @@ function addNewSubject() {
   renderFormOptions();
   document.getElementById("tSubject").value = formatted;
   input.value = "";
+  saveStateToStorage();
 }
 
 function autoFillInitials() {
@@ -174,6 +249,7 @@ function addAndMapTeacher() {
 
   document.getElementById("tName").value = "";
   document.getElementById("tInit").value = "";
+  saveStateToStorage();
   renderAll();
 }
 
@@ -212,6 +288,7 @@ function toggleAbsent(teacherId) {
   } else {
     absentTeacherIds.add(teacherId);
   }
+  saveStateToStorage();
   renderAll();
 }
 
@@ -261,27 +338,100 @@ function assignProxy(day, grade, periodNum, proxyTeacherId) {
   } else {
     proxyAssignments[key] = proxyTeacherId;
   }
+  saveStateToStorage();
   renderAll();
 }
 
 // =========================================================================
-// ROBUST PDF PARSER (PDF.js Coordinate Clustering + Flexible Grid Matching)
+// UNIFIED UPLOAD HANDLER: EXCEL (.xlsx, .xls, .csv) + PDF (.pdf)
 // =========================================================================
-async function handlePdfUpload() {
-  const fileInput = document.getElementById("pdfInput");
+async function handleRoutineUpload() {
+  const fileInput = document.getElementById("routineFileInput");
   const statusEl = document.getElementById("pdfStatus");
   if (!fileInput.files.length) {
-    alert("Please select a .pdf file first.");
+    alert("Please select an Excel (.xlsx, .xls, .csv) or PDF (.pdf) file first.");
     return;
   }
 
-  statusEl.textContent = "Reading PDF table structure...";
-  try {
-    const arrayBuffer = await fileInput.files[0].arrayBuffer();
-    if (!window.pdfjsLib) {
-      throw new Error("PDF.js library did not load (check internet connection).");
-    }
+  const file = fileInput.files[0];
+  const fileName = file.name.toLowerCase();
+  const startTime = performance.now();
 
+  try {
+    if (fileName.endsWith(".xlsx") || fileName.endsWith(".xls") || fileName.endsWith(".csv")) {
+      statusEl.textContent = "Reading Excel spreadsheet...";
+      await handleExcelUpload(file, startTime);
+    } else if (fileName.endsWith(".pdf")) {
+      statusEl.textContent = "Reading PDF table structure...";
+      await handlePdfUpload(file, startTime);
+    } else {
+      throw new Error("Unsupported file type. Please upload .xlsx, .xls, .csv, or .pdf.");
+    }
+  } catch (err) {
+    console.error("Upload Error:", err);
+    document.getElementById("debugBox").open = true;
+    statusEl.innerHTML = `<span class="status-error">Upload issue: ${err.message}</span>`;
+  }
+}
+
+// Instant Client-Side Excel Parser via SheetJS (Supports single-sheet with Day col, multi-tab by Day, or single table)
+async function handleExcelUpload(file, startTime) {
+  const statusEl = document.getElementById("pdfStatus");
+  const arrayBuffer = await file.arrayBuffer();
+
+  if (typeof XLSX === "undefined") {
+    throw new Error("Excel parser library (SheetJS) is still loading or blocked.");
+  }
+
+  const workbook = XLSX.read(arrayBuffer, { type: "array" });
+  let allExtractedLines = [];
+
+  const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  workbook.SheetNames.forEach(sheetName => {
+    const matchedDay = dayNames.find(d => sheetName.toLowerCase().includes(d.toLowerCase()));
+    if (matchedDay) {
+      allExtractedLines.push([matchedDay]);
+    }
+    const sheet = workbook.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+    rows.forEach(row => {
+      const cleanedRow = row.map(cell => String(cell).trim()).filter((val, idx, arr) => {
+        return arr.slice(idx).some(v => v !== "");
+      });
+      if (cleanedRow.length > 0) {
+        allExtractedLines.push(cleanedRow);
+      }
+    });
+  });
+
+  const rawBox = document.getElementById("rawExtractedText");
+  if (rawBox) {
+    rawBox.value = allExtractedLines.map(r => r.join(" | ")).join("\n");
+  }
+
+  const result = parseExtractedGrid(allExtractedLines);
+  const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
+
+  if (result.matchedRows === 0) {
+    document.getElementById("debugBox").open = true;
+    statusEl.innerHTML = `<span class="status-error">No Class 3–10 rows matched in Excel sheet. Check "View Extracted Raw Rows" below to verify column headers.</span>`;
+  } else {
+    statusEl.innerHTML = `<span class="status-success">&#10003; Excel parsed in ${elapsedMs}ms! Loaded ${result.matchedRows} class rows across ${periods.length} periods.</span>`;
+    saveStateToStorage();
+  }
+  renderAll();
+}
+
+// Fast PDF Parser with 8-second timeout protection
+async function handlePdfUpload(file, startTime) {
+  const statusEl = document.getElementById("pdfStatus");
+  const arrayBuffer = await file.arrayBuffer();
+
+  if (!window.pdfjsLib) {
+    throw new Error("PDF.js library did not load. Try uploading an Excel (.xlsx / .csv) file instead.");
+  }
+
+  const parseTask = (async () => {
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     let extractedLines = [];
 
@@ -289,7 +439,6 @@ async function handlePdfUpload() {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
 
-      // Group text items by Y-coordinate with an 8px vertical tolerance
       const rowBuckets = [];
       textContent.items.forEach(item => {
         const str = item.str.trim();
@@ -305,7 +454,6 @@ async function handlePdfUpload() {
         bucket.items.push({ x, width: item.width || str.length * 5, str });
       });
 
-      // Sort top-to-bottom (higher Y first in PDF coordinates)
       rowBuckets.sort((a, b) => b.y - a.y);
 
       rowBuckets.forEach(bucket => {
@@ -313,7 +461,6 @@ async function handlePdfUpload() {
         const mergedCells = [];
         bucket.items.forEach(it => {
           const last = mergedCells[mergedCells.length - 1];
-          // Merge text fragments in the same cell (within 10px gap)
           if (last && (it.x - last.endX) < 10) {
             last.str += " " + it.str;
             last.endX = it.x + it.width;
@@ -324,31 +471,37 @@ async function handlePdfUpload() {
         extractedLines.push(mergedCells.map(c => c.str.trim()));
       });
     }
+    return extractedLines;
+  })();
 
-    const rawBox = document.getElementById("rawExtractedText");
-    if (rawBox) {
-      rawBox.value = extractedLines.map(r => r.join(" | ")).join("\n");
-    }
+  const timeoutTask = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("PDF parsing timed out (>8s). Please save the routine as an Excel (.xlsx) file for instant upload.")), 8000)
+  );
 
-    if (extractedLines.length === 0) {
-      document.getElementById("debugBox").open = true;
-      statusEl.innerHTML = `<span class="status-error">This PDF contains scanned images with no selectable text. Paste your routine rows into the box below to load them.</span>`;
-      return;
-    }
+  const extractedLines = await Promise.race([parseTask, timeoutTask]);
 
-    const result = parseExtractedGrid(extractedLines);
-    if (result.matchedRows === 0) {
-      document.getElementById("debugBox").open = true;
-      statusEl.innerHTML = `<span class="status-error">No Class 3–10 rows matched automatically. Inspect or edit the extracted rows below and click "Apply Text Above to Routine".</span>`;
-    } else {
-      statusEl.innerHTML = `<span class="status-success">&#10003; PDF parsed successfully! Loaded ${result.matchedRows} class rows across ${periods.length} periods.</span>`;
-    }
-    renderAll();
-  } catch (err) {
-    console.error("PDF Parse Error:", err);
-    document.getElementById("debugBox").open = true;
-    statusEl.innerHTML = `<span class="status-error">PDF parse issue: ${err.message}. You can paste your routine rows below or click "Load Sample Routine &amp; Staff".</span>`;
+  const rawBox = document.getElementById("rawExtractedText");
+  if (rawBox) {
+    rawBox.value = extractedLines.map(r => r.join(" | ")).join("\n");
   }
+
+  if (extractedLines.length === 0) {
+    document.getElementById("debugBox").open = true;
+    statusEl.innerHTML = `<span class="status-error">This PDF contains scanned images with no selectable text. Upload an Excel (.xlsx) sheet or paste rows below.</span>`;
+    return;
+  }
+
+  const result = parseExtractedGrid(extractedLines);
+  const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
+
+  if (result.matchedRows === 0) {
+    document.getElementById("debugBox").open = true;
+    statusEl.innerHTML = `<span class="status-error">No Class 3–10 rows matched automatically. Check "View Extracted Raw Rows" below.</span>`;
+  } else {
+    statusEl.innerHTML = `<span class="status-success">&#10003; PDF parsed in ${elapsedMs}ms! Loaded ${result.matchedRows} class rows across ${periods.length} periods.</span>`;
+    saveStateToStorage();
+  }
+  renderAll();
 }
 
 function parseFromTextarea() {
@@ -361,6 +514,7 @@ function parseFromTextarea() {
   const statusEl = document.getElementById("pdfStatus");
   if (res.matchedRows > 0) {
     statusEl.innerHTML = `<span class="status-success">&#10003; Applied ${res.matchedRows} class rows from text!</span>`;
+    saveStateToStorage();
     renderAll();
   } else {
     statusEl.innerHTML = `<span class="status-error">Make sure each line starts with Class 3..Class 10 (e.g., "Class 7 | Maths | English | Science...").</span>`;
@@ -389,27 +543,37 @@ function parseExtractedGrid(lines) {
   let matchedRows = 0;
 
   const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  let hasExplicitDayHeaders = false;
+  let hasExplicitDays = false;
 
   lines.forEach(row => {
     if (!row || row.length === 0) return;
 
-    const foundDay = dayNames.find(d => row[0].toLowerCase().startsWith(d.toLowerCase()));
-    if (foundDay && row.length <= 2) {
-      currentTargetDay = foundDay;
-      hasExplicitDayHeaders = true;
+    // Case A: Standalone Day header row (e.g., "Monday")
+    const foundStandaloneDay = dayNames.find(d => row[0].toLowerCase() === d.toLowerCase() || row[0].toLowerCase().startsWith(d.toLowerCase()));
+    if (foundStandaloneDay && row.length <= 2) {
+      currentTargetDay = foundStandaloneDay;
+      hasExplicitDays = true;
       return;
     }
 
-    let firstCell = row[0];
-    let cells = row.slice(1);
+    // Case B: Day column at index 0 followed by Class at index 1 (e.g., ["Monday", "Class 7", "Maths", ...])
+    let workingRow = [...row];
+    let rowSpecificDay = null;
+    const foundLeadingDay = dayNames.find(d => workingRow[0].toLowerCase() === d.toLowerCase() || workingRow[0].toLowerCase().startsWith(d.toLowerCase()));
+    if (foundLeadingDay && workingRow.length >= 3) {
+      rowSpecificDay = foundLeadingDay;
+      hasExplicitDays = true;
+      workingRow = workingRow.slice(1);
+    }
+
+    let firstCell = workingRow[0];
+    let cells = workingRow.slice(1);
     let classToken = null;
 
     const exactMatch = firstCell.match(classPrefixRegex);
     if (exactMatch) {
       classToken = exactMatch[1].toUpperCase();
     } else if (cells.length === 0) {
-      // Handle case where whole line was merged into a single string: "Class 7 Maths English Science..."
       const inlineMatch = firstCell.match(inlineClassRegex);
       if (inlineMatch) {
         classToken = inlineMatch[1].toUpperCase();
@@ -429,7 +593,10 @@ function parseExtractedGrid(lines) {
           }
         }
 
-        const targetDays = hasExplicitDayHeaders ? [currentTargetDay] : dayNames;
+        const targetDays = rowSpecificDay
+          ? [rowSpecificDay]
+          : (hasExplicitDays ? [currentTargetDay] : dayNames);
+
         targetDays.forEach(d => {
           if (!masterRoutine[d][gradeLabel]) masterRoutine[d][gradeLabel] = {};
           for (let pIdx = 0; pIdx < periods.length; pIdx++) {
@@ -453,6 +620,31 @@ function parseExtractedGrid(lines) {
   renderFormOptions();
   teachers.forEach(t => autoMapTeacherToRoutine(t));
   return { matchedRows };
+}
+
+// Download a ready-to-use Excel template for Classes 3–10
+function downloadSampleExcel() {
+  if (typeof XLSX === "undefined") {
+    alert("Excel library is still loading. Please try again in a moment.");
+    return;
+  }
+
+  const wsData = [
+    ["Class / Grade", "09:00 - 09:45", "09:45 - 10:30", "10:45 - 11:30", "11:30 - 12:15", "12:55 - 01:40", "01:40 - 02:25"],
+    ["Class 3",  "English", "Mathematics", "EVS", "Hindi", "General Knowledge", "Computer"],
+    ["Class 4",  "Mathematics", "EVS", "English", "Computer", "Hindi", "General Knowledge"],
+    ["Class 5",  "EVS", "English", "Mathematics", "General Knowledge", "Computer", "Hindi"],
+    ["Class 6",  "Hindi", "General Knowledge", "Computer", "Mathematics", "English", "Science"],
+    ["Class 7",  "Mathematics", "English", "Science", "Social Studies", "Hindi", "Computer"],
+    ["Class 8",  "English", "Mathematics", "Hindi", "Science", "Computer", "Social Studies"],
+    ["Class 9",  "Science", "Social Studies", "Mathematics", "Hindi", "English", "Science"],
+    ["Class 10", "Social Studies", "Hindi", "English", "Mathematics", "Science", "English"]
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+  XLSX.utils.book_append_sheet(wb, ws, "Master_Routine");
+  XLSX.writeFile(wb, "Master_Routine_Template_Class_3_to_10.xlsx");
 }
 
 function renderAll() {
@@ -593,6 +785,7 @@ function loadSampleData() {
   ];
 
   teachers.forEach(t => autoMapTeacherToRoutine(t));
+  saveStateToStorage();
   document.getElementById("pdfStatus").innerHTML =
     `<span class="status-success">&#10003; Sample routine loaded for Classes 3–10. Try marking <b>Rahul Sharma (RS)</b> Absent!</span>`;
   renderAll();

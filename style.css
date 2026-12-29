@@ -54,6 +54,7 @@ h1 {
 .header-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .grid-top {

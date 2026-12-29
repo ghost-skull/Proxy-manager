@@ -5,31 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>School Routine &amp; Proxy Manager (Classes 3-10)</title>
   <link rel="stylesheet" href="style.css" />
+  <!-- SheetJS for instant Excel (.xlsx, .xls, .csv) parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <!-- PDF.js for PDF routine parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
 <div class="container">
   <header>
     <div>
       <h1>Daily Class Routine &amp; Proxy Manager (Classes 3–10)</h1>
-      <div class="subtitle">Upload Master Routine PDF &rarr; Auto-Map Teacher Initials &rarr; Assign Buffer-Checked Proxies</div>
+      <div class="subtitle">Upload Excel or PDF Routine &rarr; Auto-Map Teacher Initials &rarr; Assign Buffer-Checked Proxies</div>
     </div>
     <div class="no-print header-actions">
+      <button type="button" class="btn-outline" onclick="downloadSampleExcel()">Download Sample Excel (.xlsx)</button>
       <button type="button" class="btn-outline" onclick="loadSampleData()">Load Sample Routine &amp; Staff</button>
+      <button type="button" class="btn-danger" onclick="clearSavedData()">Reset All Data</button>
       <button type="button" class="btn-primary" onclick="window.print()">Print Daily Routine</button>
     </div>
   </header>
 
   <div class="grid-top no-print">
     <div class="card">
-      <h2>1. Upload Master Routine (.PDF)</h2>
+      <h2>1. Upload Master Routine (.XLSX, .CSV, or .PDF)</h2>
       <p class="helper-text">
-        Upload a single-table routine PDF (Classes 3–10 in rows, Periods &amp; timings in columns).
+        Upload an <b>Excel sheet (.xlsx / .xls / .csv)</b> (single sheet with Day column, multi-tab by Day, or single table) or a <b>.pdf</b>.
       </p>
       <div class="form-row">
-        <input type="file" id="pdfInput" accept="application/pdf" class="flex-1" />
-        <button type="button" class="btn-primary" onclick="handlePdfUpload()">Parse PDF</button>
+        <input type="file" id="routineFileInput" accept=".xlsx,.xls,.csv,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" class="flex-1" onchange="handleRoutineUpload()" />
+        <button type="button" class="btn-primary" onclick="handleRoutineUpload()">Upload &amp; Parse</button>
       </div>
       <div id="pdfStatus" class="status-text"></div>
+
+      <details id="debugBox" class="debug-panel">
+        <summary>View Extracted Raw Rows / Paste Routine Manually</summary>
+        <p class="helper-text" style="margin-top:6px;">
+          Inspect extracted rows below or paste tab/comma/pipe-separated rows directly:
+        </p>
+        <textarea id="rawExtractedText" rows="5" placeholder="Monday | Class 3 | English | Mathematics | EVS | Hindi | GK | Computer&#10;Monday | Class 4 | Mathematics | EVS | English | Computer | Hindi | GK"></textarea>
+        <div style="margin-top:6px; display:flex; gap:8px;">
+          <button type="button" class="btn-outline btn-sm" onclick="parseFromTextarea()">Apply Text Above to Routine</button>
+        </div>
+      </details>
 
       <hr class="divider" />
 
