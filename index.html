@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>School Routine &amp; Proxy Manager (Classes 3-10)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Daily Class Routine &amp; Proxy Manager (Classes 3–10)</h1>
+      <div class="subtitle">Upload Master Routine PDF &rarr; Auto-Map Teacher Initials &rarr; Assign Buffer-Checked Proxies</div>
+    </div>
+    <div class="no-print header-actions">
+      <button type="button" class="btn-outline" onclick="loadSampleData()">Load Sample Routine &amp; Staff</button>
+      <button type="button" class="btn-primary" onclick="window.print()">Print Daily Routine</button>
+    </div>
+  </header>
+
+  <div class="grid-top no-print">
+    <div class="card">
+      <h2>1. Upload Master Routine (.PDF)</h2>
+      <p class="helper-text">
+        Upload a single-table routine PDF (Classes 3–10 in rows, Periods &amp; timings in columns).
+      </p>
+      <div class="form-row">
+        <input type="file" id="pdfInput" accept="application/pdf" class="flex-1" />
+        <button type="button" class="btn-primary" onclick="handlePdfUpload()">Parse PDF</button>
+      </div>
+      <div id="pdfStatus" class="status-text"></div>
+
+      <hr class="divider" />
+
+      <div class="form-row align-end no-margin">
+        <div class="form-group">
+          <label for="daySelect">Active Day View</label>
+          <select id="daySelect" onchange="renderAll()">
+            <option value="Monday">Monday</option>
+            <option value="Tuesday">Tuesday</option>
+            <option value="Wednesday">Wednesday</option>
+            <option value="Thursday">Thursday</option>
+            <option value="Friday">Friday</option>
+            <option value="Saturday">Saturday</option>
+          </select>
+        </div>
+        <div class="form-group flex-1-4">
+          <label for="newSubjectInput">Add New Subject to List</label>
+          <div class="subject-add-bar">
+            <input type="text" id="newSubjectInput" placeholder="e.g., Assamese, GK, EVS..." onkeydown="if(event.key==='Enter') addNewSubject()" />
+            <button type="button" class="btn-outline btn-sm" onclick="addNewSubject()">+ Add</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Add Teacher (Auto-Assigns Matching Periods)</h2>
+      <div class="form-row">
+        <div class="form-group flex-2">
+          <label for="tName">Teacher Full Name</label>
+          <input type="text" id="tName" placeholder="e.g., Rahul Sharma" oninput="autoFillInitials()" />
+        </div>
+        <div class="form-group flex-0-8">
+          <label for="tInit">Initials</label>
+          <input type="text" id="tInit" placeholder="RS" maxlength="4" />
+        </div>
+        <div class="form-group flex-1-5">
+          <label for="tSubject">Subject Assigned</label>
+          <select id="tSubject"></select>
+        </div>
+      </div>
+
+      <div class="form-group mb-12">
+        <div class="grade-header">
+          <label class="no-margin">Assigned Grades (Classes 3 to 10)</label>
+          <div class="grade-actions">
+            <button type="button" class="btn-outline btn-xs" onclick="toggleAllGrades(true)">Select All</button>
+            <button type="button" class="btn-outline btn-xs" onclick="toggleAllGrades(false)">Clear</button>
+          </div>
+        </div>
+        <div class="checkbox-group" id="gradeCheckboxes"></div>
+      </div>
+
+      <button type="button" class="btn-primary" onclick="addAndMapTeacher()">Save Teacher &amp; Auto-Assign Routine</button>
+      <div id="conflictAlert" class="alert-box"></div>
+    </div>
+  </div>
+
+  <div class="card no-print mb-20">
+    <h2>
+      <span>3. Staff Attendance (Click "Mark Absent" to flag classes for Proxy)</span>
+      <span class="rule-note">
+        Proxy rule: Teacher must be free at <b>Period P</b>, <b>P-1</b>, and <b>P+1</b>
+      </span>
+    </h2>
+    <div id="teacherDirectory" class="teacher-list">
+      <span class="empty-msg">No teachers added yet. Add a teacher above or click "Load Sample Routine &amp; Staff".</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span id="routineTitle">Daily Class Routine — Monday</span>
+      <span class="summary-text" id="proxySummary"></span>
+    </h2>
+    <div class="table-wrap">
+      <table id="routineTable">
+        <thead id="routineHead"></thead>
+        <tbody id="routineBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
